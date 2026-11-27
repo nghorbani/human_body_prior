@@ -273,34 +273,31 @@ def rotation_matrix_to_quaternion(rotation_matrix, eps=1e-6):
 
     rmat_t = torch.transpose(rotation_matrix, 1, 2)
 
-    mask_d2 = rmat_t[:, 2, 2] < eps
+    row0, row1, row2, _ = rmat_t.unbind(1)
+    r00, r01, r02 = row0.unbind(-1)
+    r10, r11, r12 = row1.unbind(-1)
+    r20, r21, r22 = row2.unbind(-1)
 
-    mask_d0_d1 = rmat_t[:, 0, 0] > rmat_t[:, 1, 1]
-    mask_d0_nd1 = rmat_t[:, 0, 0] < -rmat_t[:, 1, 1]
+    mask_d2 = r22 < eps
 
-    t0 = 1 + rmat_t[:, 0, 0] - rmat_t[:, 1, 1] - rmat_t[:, 2, 2]
-    q0 = torch.stack([rmat_t[:, 1, 2] - rmat_t[:, 2, 1],
-                      t0, rmat_t[:, 0, 1] + rmat_t[:, 1, 0],
-                      rmat_t[:, 2, 0] + rmat_t[:, 0, 2]], -1)
-    t0_rep = t0.repeat(4, 1).t()
+    mask_d0_d1 = r00 > r11
+    mask_d0_nd1 = r00 < -r11
 
-    t1 = 1 - rmat_t[:, 0, 0] + rmat_t[:, 1, 1] - rmat_t[:, 2, 2]
-    q1 = torch.stack([rmat_t[:, 2, 0] - rmat_t[:, 0, 2],
-                      rmat_t[:, 0, 1] + rmat_t[:, 1, 0],
-                      t1, rmat_t[:, 1, 2] + rmat_t[:, 2, 1]], -1)
-    t1_rep = t1.repeat(4, 1).t()
+    t0 = 1 + r00 - r11 - r22
+    q0 = torch.stack([r12 - r21, t0, r01 + r10, r20 + r02], -1)
+    t0_rep = t0.unsqueeze(-1).expand(-1, 4)
 
-    t2 = 1 - rmat_t[:, 0, 0] - rmat_t[:, 1, 1] + rmat_t[:, 2, 2]
-    q2 = torch.stack([rmat_t[:, 0, 1] - rmat_t[:, 1, 0],
-                      rmat_t[:, 2, 0] + rmat_t[:, 0, 2],
-                      rmat_t[:, 1, 2] + rmat_t[:, 2, 1], t2], -1)
-    t2_rep = t2.repeat(4, 1).t()
+    t1 = 1 - r00 + r11 - r22
+    q1 = torch.stack([r20 - r02, r01 + r10, t1, r12 + r21], -1)
+    t1_rep = t1.unsqueeze(-1).expand(-1, 4)
 
-    t3 = 1 + rmat_t[:, 0, 0] + rmat_t[:, 1, 1] + rmat_t[:, 2, 2]
-    q3 = torch.stack([t3, rmat_t[:, 1, 2] - rmat_t[:, 2, 1],
-                      rmat_t[:, 2, 0] - rmat_t[:, 0, 2],
-                      rmat_t[:, 0, 1] - rmat_t[:, 1, 0]], -1)
-    t3_rep = t3.repeat(4, 1).t()
+    t2 = 1 - r00 - r11 + r22
+    q2 = torch.stack([r01 - r10, r20 + r02, r12 + r21, t2], -1)
+    t2_rep = t2.unsqueeze(-1).expand(-1, 4)
+
+    t3 = 1 + r00 + r11 + r22
+    q3 = torch.stack([t3, r12 - r21, r20 - r02, r01 - r10], -1)
+    t3_rep = t3.unsqueeze(-1).expand(-1, 4)
 
     mask_c0 = mask_d2 * mask_d0_d1
     mask_c1 = mask_d2 * torch.logical_not(mask_d0_d1)
@@ -345,21 +342,17 @@ def quaternion_to_angle_axis(quaternion) -> torch.Tensor:
         raise ValueError("Input must be a tensor of shape Nx4 or 4. Got {}"
                          .format(quaternion.shape))
     # unpack input and compute conversion
-    q1 = quaternion[..., 1]
-    q2 = quaternion[..., 2]
-    q3 = quaternion[..., 3]
+    cos_theta, q1, q2, q3 = quaternion.unbind(-1)
     sin_squared_theta = q1 * q1 + q2 * q2 + q3 * q3
 
     sin_theta = torch.sqrt(sin_squared_theta)
-    cos_theta = quaternion[..., 0]
     two_theta = 2.0 * torch.where(
         cos_theta < 0.0,
         torch.atan2(-sin_theta, -cos_theta),
         torch.atan2(sin_theta, cos_theta))
 
     k_pos = two_theta / sin_theta
-    k_neg = 2.0 * torch.ones_like(sin_theta)
-    k = torch.where(sin_squared_theta > 0.0, k_pos, k_neg)
+    k = torch.where(sin_squared_theta > 0.0, k_pos, 2.0)
 
     angle_axis = torch.zeros_like(quaternion)[..., :3]
     angle_axis[..., 0] += q1 * k
